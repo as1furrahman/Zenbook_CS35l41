@@ -1,7 +1,7 @@
 # ASUS Zenbook UM5302TA — CS35L41 Audio Fix
 
 [![Self-Test CI](https://github.com/as1furrahman/Zenbook_CS35l41/actions/workflows/selftest.yml/badge.svg)](https://github.com/as1furrahman/Zenbook_CS35l41/actions/workflows/selftest.yml)
-[![Version: v1.4.0](https://img.shields.io/badge/version-1.4.0-green.svg)](https://github.com/as1furrahman/Zenbook_CS35l41/releases)
+[![Version: v1.5.0](https://img.shields.io/badge/version-1.5.0-green.svg)](https://github.com/as1furrahman/Zenbook_CS35l41/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Automated speaker fix for ASUS Zenbook UM5302TA laptops running Linux, resolving Cirrus Logic CS35L41 cold-boot amplifier timeouts (`CSC3551`, error `-110`) and DSP firmware load failures after resume (`Cannot Initialize Firmware. Error: -5`).
@@ -13,13 +13,13 @@ For technical root-cause analysis, see [ROOT-CAUSE.md](ROOT-CAUSE.md).
 ## Quick Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/as1furrahman/Zenbook_CS35l41/v1.4.0/speakers.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/as1furrahman/Zenbook_CS35l41/v1.5.0/speakers.sh | sudo bash
 ```
 
 *Or download and inspect first:*
 
 ```bash
-curl -fsSL -o speakers.sh https://raw.githubusercontent.com/as1furrahman/Zenbook_CS35l41/v1.4.0/speakers.sh && less speakers.sh && sudo bash speakers.sh
+curl -fsSL -o speakers.sh https://raw.githubusercontent.com/as1furrahman/Zenbook_CS35l41/v1.5.0/speakers.sh && less speakers.sh && sudo bash speakers.sh
 ```
 
 ---

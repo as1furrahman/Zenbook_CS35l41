@@ -1,5 +1,5 @@
 #!/bin/bash
-# Version: 1.4.0
+# Version: 1.5.0
 # CS35L41 module reload helper — installed by speakers.sh, used by the
 # cs35l41-fix / cs35l41-resume / cs35l41-watchdog systemd units.
 #
