@@ -33,6 +33,8 @@ sed -e "s|^DEV0=.*|DEV0=\"$SB/amp0\"|" \
     -e "s|/proc/modules|$SB/proc_modules|g" \
     -e "s|/proc/uptime|$SB/proc_uptime|g" \
     -e "s|^ATTEMPTS=.*|ATTEMPTS=3|" \
+    -e "s|^FW_ATTEMPTS=.*|FW_ATTEMPTS=3|" \
+    -e "s|^FW_WAIT=.*|FW_WAIT=0|" \
     -e "s|^WAIT_BIND=.*|WAIT_BIND=\"\${TEST_WAIT_BIND:-0}\"|" \
     -e "s|^BACKOFF_MAX=.*|BACKOFF_MAX=0|" \
     -e "s|^LOCK_WAIT=.*|LOCK_WAIT=1|" \
@@ -73,6 +75,25 @@ n=\$(cat "$SB/state/clamp_count" 2>/dev/null || echo 0)
 for (( i=0; i<\$n; i++ )); do
     echo "i2c_designware AMDI0010:00: controller timed out"
 done
+cat "$SB/state/fwlog" 2>/dev/null
+exit 0
+STUB
+
+# amixer: card 1 exposes the amp firmware controls. Every "on" is recorded;
+# with state/fw-recover-after=N the Nth "on" logs a successful load for amp 1.
+cat > "$BIN/amixer" <<STUB
+#!/bin/bash
+if [[ "\$*" == *controls* ]]; then
+    [[ "\$*" == *"-c 1 "* ]] && echo "numid=5,iface=CARD,name='R0 DSP1 Firmware Load'"
+    exit 0
+fi
+if [[ "\$*" == *" on" ]]; then
+    printf '%s\n' "\$*" >> "$SB/state/amixer.on"
+    if [[ -e "$SB/state/fw-recover-after" ]] && \
+       (( \$(wc -l < "$SB/state/amixer.on") >= \$(cat "$SB/state/fw-recover-after") )); then
+        echo "cs35l41-hda i2c-CSC3551:00-cs35l41-hda.1: Firmware Loaded - Type: spk-prot, Gain: 17" >> "$SB/state/fwlog"
+    fi
+fi
 exit 0
 STUB
 
@@ -90,7 +111,7 @@ cat > "$BIN/logger" <<STUB
 printf '%s\n' "\$*" >> "$SB/logger.calls"
 exit 0
 STUB
-chmod +x "$BIN/modprobe" "$BIN/rtcwake" "$BIN/logger" "$BIN/journalctl"
+chmod +x "$BIN/modprobe" "$BIN/rtcwake" "$BIN/logger" "$BIN/journalctl" "$BIN/amixer"
 
 # Prove the stub shadows any real logger before relying on that below.
 resolved="$(PATH="$BIN:$PATH" command -v logger)"
@@ -146,6 +167,34 @@ run_helper; check "already bound -> no-op" 0 "already bound"
 
 reset_state
 run_helper; check "plain mode never suspends" 1 "not allowed to suspend"
+
+# ── bound amps, failed DSP firmware (resume variant, bugzilla 222404) ───────
+fw_fail_line="cs35l41-hda i2c-CSC3551:00-cs35l41-hda.1: Cannot Initialize Firmware. Error: -5"
+reset_state; : > "$SB/amp0/driver"; : > "$SB/amp1/driver"
+echo "cs35l41-hda i2c-CSC3551:00-cs35l41-hda.0: Firmware Loaded - Type: spk-prot, Gain: 17" > "$SB/state/fwlog"
+echo "$fw_fail_line" >> "$SB/state/fwlog"; echo 2 > "$SB/state/fw-recover-after"
+run_helper
+on_calls="$(cat "$SB/state/amixer.on" 2>/dev/null)"
+if [[ "$RC" == 0 && "$OUT" == *"firmware reloaded (attempt 2/3)"* && "$on_calls" == *R0* && "$on_calls" != *L0* ]]; then
+    echo "  PASS  failed firmware on amp 1 is reloaded via R0 only (rc=0)"; pass=$((pass+1))
+else
+    echo "  FAIL  firmware retry (rc=$RC, on-calls: ${on_calls:-none})"
+    # shellcheck disable=SC2001
+    sed 's/^/          | /' <<<"$OUT"; failed=$((failed+1))
+fi
+
+reset_state; : > "$SB/amp0/driver"; : > "$SB/amp1/driver"
+echo "cs35l41-hda i2c-CSC3551:00-cs35l41-hda.1: Firmware status is invalid: 4294967295" > "$SB/state/fwlog"
+run_helper; check "firmware never recovers -> gives up and says power off" 1 "shut down fully and power on"
+
+reset_state; : > "$SB/amp0/driver"; : > "$SB/amp1/driver"
+echo "$fw_fail_line" > "$SB/state/fwlog"
+run_helper --escalate
+if [[ "$RC" == 0 && ! -e "$SB/state/amixer.on" ]]; then
+    echo "  PASS  watchdog/boot runs never touch firmware controls (rc=0)"; pass=$((pass+1))
+else
+    echo "  FAIL  --escalate touched firmware controls (rc=$RC)"; failed=$((failed+1))
+fi
 
 # ── the recovery ladder ─────────────────────────────────────────────────────
 reset_state; : > "$SB/state/bind-on-load"; : > "$SB/logger.calls"
@@ -439,4 +488,4 @@ fi
 echo
 echo "passed=$pass failed=$failed"
 rm -rf "$SB"
-[[ "$failed" == 0 && "$pass" == 36 ]]
+[[ "$failed" == 0 && "$pass" == 39 ]]

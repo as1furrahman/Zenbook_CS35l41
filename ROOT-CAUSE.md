@@ -76,3 +76,41 @@ If the amps then bind, (b) holds and the machine-wide suspend could be dropped
 in favour of a controller rebind. If they still fail, the result is inconclusive
 (the controller hardware state may also require an ACPI resume cycle to reset),
 leaving both mechanisms open without whole-machine suspend.
+
+**Result (tested 2026-12-09, kernel 7.3.6, BIOS 313): do not run this.**
+With amp 1 stuck after a resume, unbinding and rebinding `AMDI0010:00`
+removed both amp devices, which were **not re-enumerated** after the rebind,
+and the kernel logged `WARNING ... irq_nested_primary_handler` ("Primary
+handler called for nested irq") plus `Failed to sync masks`. Speakers stayed
+gone until a full power-off. So the rebind is not a usable recovery, and it
+could not tell (a) from (b).
+
+# Resume variant: bound amp, failed DSP firmware (2026-12)
+
+A second, different failure appears after s2idle resume. Both amps **bind**,
+but the DSP firmware upload fails on one of them, preceded by DesignWare
+"lost arbitration" on `AMDI0010:00`:
+
+```
+i2c_designware AMDI0010:00: i2c_dw_handle_tx_abort: lost arbitration
+cs35l41-hda i2c-CSC3551:00-cs35l41-hda.1: DSP1: ...wmfw.6: Failed to write 20420 bytes at 0 in PM_PACKED: -5
+cs35l41-hda i2c-CSC3551:00-cs35l41-hda.1: Cannot Initialize Firmware. Error: -5
+```
+
+The amp then plays without its spk-prot firmware (quiet/thin). Measured on
+one machine over three resumes:
+
+- The left amp on the same bus usually loads fine, so the bus works for one
+  amp while the other fails.
+- Retrying the load via the amp's `R0 DSP1 Firmware Load` ALSA control
+  succeeded on one resume after ~32 s, and on another after ~90 s. On a third,
+  the amp stayed failed until a full power-off (a warm reboot is not enough).
+- Disabling runtime PM on the amps does not prevent it.
+- Cold boots show the same errors in the first seconds, but the driver's own
+  retries load both amps within ~3 s.
+
+`cs35l41-reload` handles this on resume/manual runs: if both amps are bound
+but an amp's latest firmware result is a failure, it toggles that amp's
+firmware-load control and retries with backoff (~70 s), then advises a power
+cycle. It does not fix the cause, which is unknown; reported upstream as
+https://bugzilla.kernel.org/show_bug.cgi?id=222404
