@@ -3,7 +3,7 @@
 # Copyright (c) 2026 as1furrahman
 # shellcheck disable=SC2059
 # ──────────────────────────────────────────────────────────────────────────────
-#  ASUS Zenbook UM5302TA — CS35L41 Speaker Fix  (v1.4.0)
+#  ASUS Zenbook UM5302TA — CS35L41 Speaker Fix  (v1.5.0)
 #
 #  Fixes the Cirrus Logic CS35L41 speaker amplifiers failing to probe on cold
 #  boot with "Failed waiting for OTP_BOOT_DONE" (error -110).
@@ -23,6 +23,15 @@
 #      exits immediately and each unit carries ConditionPathExists.
 #  The single whole-machine action is a deliberate 5 s suspend/resume cycle,
 #  used only when a module reload cannot fix it (see ROOT-CAUSE.md).
+#
+#  v1.5.0 (resume firmware retry, bugzilla 222404):
+#   - After s2idle resume an amp can bind but fail its DSP firmware upload
+#     ("lost arbitration", "Cannot Initialize Firmware. Error: -5"). Plain
+#     (resume/manual) helper runs now retry the load through the amp's
+#     "<L0|R0> DSP1 Firmware Load" ALSA control, 8 tries with backoff.
+#     Boot and watchdog runs are unchanged.
+#   - ROOT-CAUSE.md records the AMDI0010:00 rebind experiment (do not use).
+#   - Self-test suite expanded to 39 checks; CI ShellCheck SC2329 fixed.
 #
 #  v1.4.0 (lock contract, clock skew, diagnostics & tooling):
 #   - Fixed false-positive initial lock timeout: if flock wait expires with
@@ -102,7 +111,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-VERSION="1.4.0"
+VERSION="1.5.0"
 PROG="$(basename "$0")"
 if [[ "$0" == "bash" || "$0" == "sh" || "$0" == /dev/fd/* || "$0" == "-"* || "$PROG" == "bash" || "$PROG" == "sh" || "$PROG" =~ ^[0-9]+$ ]]; then
     PROG="speakers.sh"
@@ -360,7 +369,7 @@ do_install() {
         # Parity-tested by tests/helper-selftest.sh (asserts byte-for-byte identity).
 cat > "$HELPER" << 'EOF'
 #!/bin/bash
-# Version: 1.4.0
+# Version: 1.5.0
 # CS35L41 module reload helper — installed by speakers.sh, used by the
 # cs35l41-fix / cs35l41-resume / cs35l41-watchdog systemd units.
 #
