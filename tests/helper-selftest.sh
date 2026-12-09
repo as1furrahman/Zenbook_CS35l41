@@ -388,17 +388,17 @@ fi
 eval "$(sed -n '/^do_uninstall() {/,/^}/p' "$ROOT/speakers.sh")"
 
 if (
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329  # stubs called by the eval-ed do_uninstall()
     need_root() { :; }
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329  # stubs called by the eval-ed do_uninstall()
     banner() { :; }
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329  # stubs called by the eval-ed do_uninstall()
     step() { :; }
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329  # stubs called by the eval-ed do_uninstall()
     ok() { :; }
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329  # stubs called by the eval-ed do_uninstall()
     printf() { :; }
-    # shellcheck disable=SC2317
+    # shellcheck disable=SC2317,SC2329  # stubs called by the eval-ed do_uninstall()
     systemctl() { echo "systemctl $*" >> "$SB/systemctl.log"; }
     # shellcheck disable=SC2034
     GRN="" BLD="" NC=""
