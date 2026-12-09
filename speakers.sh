@@ -12,6 +12,9 @@
 #    * the only kernel module it ever unloads/reloads is
 #      snd_hda_scodec_cs35l41_i2c (via plain modprobe -r, which the kernel
 #      refuses whenever it is in use, so playing audio is never cut off);
+#    * after resume, if an amp is bound but its DSP firmware load failed,
+#      it toggles that amp's "<L0|R0> DSP1 Firmware Load" ALSA control to
+#      load the firmware again (bugzilla 222404);
 #    * no sysfs writes, no rmmod --force, no modprobe.d/ALSA/PipeWire/udev
 #      config, no firmware, no kernel or bootloader changes;
 #    * the only files written are the helper and the systemd units listed by
@@ -365,7 +368,9 @@ cat > "$HELPER" << 'EOF'
 # two CSC3551 amplifier devices. On any other machine it is inert.
 #
 # Usage: cs35l41-reload [--fallback] [--escalate]
-#   (none)      reload the modules and retry with backoff   (resume / manual)
+#   (none)      reload the modules and retry with backoff   (resume / manual);
+#               if both amps are bound but a DSP firmware load failed, retry
+#               the firmware load through the amp's ALSA control instead
 #   --fallback  ...then one suspend/resume cycle if retries fail   (boot)
 #   --escalate  ...then a suspend/resume cycle, rate-limited and only within
 #               the first minutes of uptime                  (watchdog)
@@ -384,6 +389,8 @@ LOCK="/run/lock/cs35l41-reload.lock"
 STAMP="/run/cs35l41-suspended"      # epoch of the last suspend fallback
 
 ATTEMPTS=8               # module reload attempts before giving up
+FW_ATTEMPTS=8            # DSP firmware reload attempts (bound amps, resume/manual)
+FW_WAIT=2                # seconds for a firmware load to finish before checking
 WAIT_BIND=5              # seconds to wait for the driver to bind after a load
 BACKOFF_MAX=10           # cap on the linear backoff between attempts
 LOCK_WAIT=30             # seconds to wait for a competing instance to finish
@@ -405,8 +412,71 @@ if [[ ! -d "$DEV0" || ! -d "$DEV1" ]]; then
     exit 1
 fi
 
+# ── Bound amp, failed DSP firmware (seen after s2idle resume) ──
+# Both amps bind, but the firmware upload to one of them fails with
+# "lost arbitration" on the amp bus and the amp runs without its spk-prot
+# firmware. A module reload is the wrong tool here; toggling the amp's
+# "<L0|R0> DSP1 Firmware Load" ALSA control off/on asks the driver to load the
+# firmware again, which usually succeeds within ~30 s after resume.
+# See ROOT-CAUSE.md and https://bugzilla.kernel.org/show_bug.cgi?id=222404
+fw_status() {  # latest firmware result logged for amp $1 (0 or 1) this boot
+    journalctl -k -b -q --no-pager -o cat 2>/dev/null \
+        | grep -E "cs35l41-hda\.$1: (Firmware Loaded|Cannot Initialize Firmware|Firmware status is invalid)" \
+        | tail -n 1 || true
+}
+
+fw_failed() {  # sets FW_FAILED to amps whose latest result is a failure
+    local i s
+    FW_FAILED=()
+    for i in 0 1; do
+        s="$(fw_status "$i")"
+        if [[ -n "$s" && "$s" != *"Firmware Loaded"* ]]; then FW_FAILED+=("$i"); fi
+    done
+    (( ${#FW_FAILED[@]} > 0 ))
+}
+
+fw_card() {  # ALSA card that exposes the amp firmware controls
+    local n
+    for n in 0 1 2 3 4 5 6 7; do
+        if amixer -c "$n" controls 2>/dev/null | grep "R0 DSP1 Firmware Load" >/dev/null; then
+            echo "$n"; return 0
+        fi
+    done
+    return 1
+}
+
+fw_retry() {
+    local card i a amp backoff
+    fw_failed || { log "both amps already bound."; return 0; }
+    command -v amixer >/dev/null 2>&1 || { log "amixer not found; cannot retry the firmware load." >&2; return 1; }
+    card="$(fw_card)" || { log "amp firmware controls not found; cannot retry the firmware load." >&2; return 1; }
+    log "amps bound but DSP firmware failed on amp(s) ${FW_FAILED[*]}; reloading firmware..."
+    for (( i = 1; i <= FW_ATTEMPTS; i++ )); do
+        for a in "${FW_FAILED[@]}"; do
+            if [[ "$a" == 0 ]]; then amp=L0; else amp=R0; fi
+            amixer -q -c "$card" cset iface=CARD,name="$amp DSP1 Firmware Load" off 2>/dev/null || true
+            amixer -q -c "$card" cset iface=CARD,name="$amp DSP1 Firmware Load" on 2>/dev/null || true
+        done
+        backoff=$(( i * 2 ))
+        if (( backoff > BACKOFF_MAX )); then backoff=$BACKOFF_MAX; fi
+        sleep "$(( FW_WAIT + backoff ))"
+        fw_failed || { log "firmware reloaded (attempt $i/$FW_ATTEMPTS)."; return 0; }
+    done
+    log "firmware still failing after ${FW_ATTEMPTS} attempts: shut down fully and power on." >&2
+    return 1
+}
+
 # ── Already working? Fast path, before taking any lock ──
-both_bound && { log "both amps already bound."; exit 0; }
+# Only a plain run (resume/manual) retries firmware; boot and watchdog runs
+# keep their old behaviour.
+if both_bound; then
+    if [[ -z "${1:-}" ]]; then
+        rc=0; fw_retry || rc=$?
+        exit "$rc"
+    fi
+    log "both amps already bound."
+    exit 0
+fi
 
 # ── Concurrency lock. Wait briefly for a competing unit rather than skipping
 #    on sight: skipping is what used to lose the post-resume reload. ──
